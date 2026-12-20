@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify, redirect
 from db import get_db_connection
+from almacenamiento import guardar_archivo, servir_archivo, url_archivo
 from cupones import CONDICION_USO_CUPON, reservar_uso_cupon
 from layout import layout
 import os
@@ -2044,34 +2045,16 @@ def nuevo_evento():
     reglamento_archivo = None
     deslinde_archivo = None
 
-    carpeta_docs = "static/documentos"
-
-    if not os.path.exists(carpeta_docs):
-        os.makedirs(carpeta_docs)
-
     doc1 = request.files.get("reglamento_archivo")
-    if doc1 and doc1.filename != "":
-        reglamento_archivo = secure_filename(doc1.filename)
-        doc1.save(os.path.join(carpeta_docs, reglamento_archivo))
+    if doc1 and doc1.filename:
+        reglamento_archivo = guardar_archivo(doc1, "documentos")
 
     doc2 = request.files.get("deslinde_archivo")
-    if doc2 and doc2.filename != "":
-        deslinde_archivo = secure_filename(doc2.filename)
-        doc2.save(os.path.join(carpeta_docs, deslinde_archivo))
+    if doc2 and doc2.filename:
+        deslinde_archivo = guardar_archivo(doc2, "documentos")
 
-    if archivo and archivo.filename != "":
-        imagen = secure_filename(archivo.filename)
-
-        carpeta = "data/eventos"
-
-        if not os.path.exists(carpeta):
-            os.makedirs(carpeta)
-
-        ruta = os.path.join(carpeta, imagen)
-
-        img = Image.open(archivo)
-        img.thumbnail((1200,600))
-        img.save(ruta)
+    if archivo and archivo.filename:
+        imagen = guardar_archivo(archivo, "eventos")
 
     # -------- guardar evento --------
 
@@ -4738,39 +4721,17 @@ def editar_evento(evento_id):
         # -------------------------
         # DOCUMENTOS
         # -------------------------
-        carpeta_docs = "static/documentos"
-        if not os.path.exists(carpeta_docs):
-            os.makedirs(carpeta_docs)
-
-        if archivo_reglamento and archivo_reglamento.filename != "":
-            nombre_reglamento = secure_filename(archivo_reglamento.filename)
-            ruta = os.path.join(carpeta_docs, nombre_reglamento)
-            archivo_reglamento.save(ruta)
-
-            reglamento = nombre_reglamento
+        if archivo_reglamento and archivo_reglamento.filename:
+            reglamento = guardar_archivo(archivo_reglamento, "documentos")
             reglamento_activo = 1
 
-        if archivo_deslinde and archivo_deslinde.filename != "":
-            nombre_deslinde = secure_filename(archivo_deslinde.filename)
-            ruta = os.path.join(carpeta_docs, nombre_deslinde)
-            archivo_deslinde.save(ruta)
-
-            deslinde = nombre_deslinde
+        if archivo_deslinde and archivo_deslinde.filename:
+            deslinde = guardar_archivo(archivo_deslinde, "documentos")
             deslinde_activo = 1
 
-        # -------------------------
-        # IMAGEN
-        # -------------------------
-        if archivo and archivo.filename and archivo.filename.strip() != "":
-            nombre_archivo = secure_filename(archivo.filename)
+        if archivo and archivo.filename:
+            imagen = guardar_archivo(archivo, "eventos")
 
-            carpeta = "data/eventos"
-            os.makedirs(carpeta, exist_ok=True)
-
-            ruta = os.path.join(carpeta, nombre_archivo)
-            archivo.save(ruta)
-
-            imagen = nombre_archivo
         # -------------------------
         # UPDATE
         # -------------------------
@@ -5142,54 +5103,16 @@ def editar_evento(evento_id):
 
 @organizador_bp.route("/subir_imagen", methods=["POST"])
 def subir_imagen():
-
     archivo = request.files.get("upload")
+    if not archivo or not archivo.filename:
+        return jsonify({"uploaded": False, "error": {"message": "No se pudo subir el archivo"}}), 400
+    nombre = guardar_archivo(archivo, "mapas")
+    url = url_archivo("mapas", nombre)
+    if request.args.get("CKEditorFuncNum", type=int) is not None:
+        func_num = request.args.get("CKEditorFuncNum", type=int)
+        return f'<script>window.parent.CKEDITOR.tools.callFunction({func_num}, "{url}", "Imagen subida correctamente");</script>'
+    return jsonify({"uploaded": True, "url": url})
 
-    if not archivo:
-        return jsonify({
-            "uploaded": False,
-            "error": {
-                "message": "No se pudo subir el archivo"
-            }
-        })
-
-    import time
-
-    import time
-    import uuid
-
-    extension = archivo.filename.rsplit(".", 1)[-1].lower()
-    nombre = f"{int(time.time())}_{uuid.uuid4().hex[:6]}.{extension}"
-
-    carpeta = os.path.join("static", "mapas")
-
-    if not os.path.exists(carpeta):
-        os.makedirs(carpeta)
-
-    ruta = os.path.join(carpeta, nombre)
-
-    img = Image.open(archivo)
-    img.thumbnail((1200,800))
-    img.save(ruta)
-
-    url = f"/static/mapas/{nombre}"
-
-    return jsonify({
-        "url": url
-    })
-
-    # ESTE JSON ES EL QUE CKEDITOR ESPERA
-    func_num = request.args.get("CKEditorFuncNum")
-
-    return f"""
-    <script>
-    window.parent.CKEDITOR.tools.callFunction(
-        {func_num},
-        "{url}",
-        "Imagen subida correctamente"
-    );
-    </script>
-    """
 @organizador_bp.route("/evento/<int:evento_id>/publicar")
 def publicar_evento(evento_id):
     conn = get_db_connection()
@@ -5268,31 +5191,12 @@ def pantalla_exportar(evento_id):
     return layout(salida)
 @organizador_bp.route("/subir_imagen_simple", methods=["POST"])
 def subir_imagen_simple():
-
     archivo = request.files.get("upload")
+    if not archivo or not archivo.filename:
+        return jsonify({"error": "sin archivo"}), 400
+    nombre = guardar_archivo(archivo, "mapas")
+    return jsonify({"url": url_archivo("mapas", nombre)})
 
-    if not archivo:
-        return jsonify({"error": "sin archivo"})
-
-    import time, uuid
-
-    extension = archivo.filename.rsplit(".", 1)[-1].lower()
-    nombre = f"{int(time.time())}_{uuid.uuid4().hex[:6]}.{extension}"
-
-    carpeta = os.path.join("static", "mapas")
-    os.makedirs(carpeta, exist_ok=True)
-
-    ruta = os.path.join(carpeta, nombre)
-
-    img = Image.open(archivo)
-    img.thumbnail((1200,800))
-    img.save(ruta)
-
-    url = f"/static/mapas/{nombre}"
-
-    return jsonify({
-        "url": url
-    })
 @organizador_bp.route("/evento/<int:evento_id>/cupones")
 def pantalla_cupones(evento_id):
 

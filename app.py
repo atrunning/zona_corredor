@@ -1,5 +1,6 @@
 from flask import Flask, request
 from db import get_db_connection
+from almacenamiento import servir_archivo, url_archivo, ErrorAlmacenamiento, ArchivoInvalido
 from cupones import reservar_uso_cupon
 from stock_remeras import (
     contar_seleccionados,
@@ -14,6 +15,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
 app.secret_key = "12356"
 from routes.organizador import organizador_bp
 from routes.eventos import eventos_bp
@@ -268,15 +270,33 @@ def perfil():
     </body>
     </html>
     """
-@app.route("/evento_imagen/<nombre>")
+@app.errorhandler(ErrorAlmacenamiento)
+def error_almacenamiento(error):
+    return "No se pudo guardar el archivo. Verificá el volumen persistente e intentá nuevamente.", 503
+
+
+@app.errorhandler(ArchivoInvalido)
+def error_archivo_invalido(error):
+    return str(error), 400
+
+
+@app.route("/evento_imagen/<path:nombre>")
 def evento_imagen(nombre):
+    return servir_archivo("eventos", nombre)
 
-    ruta_nueva = os.path.join("data/eventos", nombre)
 
-    if os.path.exists(ruta_nueva):
-        return send_from_directory("data/eventos", nombre)
+@app.route("/mapa_archivo/<path:nombre>")
+@app.route("/static/mapas/<path:nombre>")
+def mapa_archivo(nombre):
+    return servir_archivo("mapas", nombre)
 
-    return send_from_directory("static/eventos", nombre)
+
+@app.route("/documento_archivo/<path:nombre>")
+@app.route("/static/documentos/<path:nombre>")
+def documento_archivo(nombre):
+    return servir_archivo("documentos", nombre)
+
+
 @app.route("/editar_perfil", methods=["GET","POST"])
 def editar_perfil():
 
@@ -760,7 +780,7 @@ def webhook_mp():
                 fecha_evento,
                 datos_mail["distancia"],
                 datos_mail["numero"],
-                f"{BASE_URL}/static/eventos/{imagen_evento}"
+                f"{BASE_URL.rstrip('/')}{url_archivo('eventos', imagen_evento)}"
             )
 
     cursor.close()
@@ -2012,7 +2032,7 @@ def ver_evento(evento_id):
     flex-wrap:wrap;
     ">
 
-    <a href="/static/documentos/{evento['reglamento_archivo']}" target="_blank"
+    <a href="/documento_archivo/{evento['reglamento_archivo']}" target="_blank"
     style="
     padding:10px 18px;
     background:#1565c0;
@@ -2050,7 +2070,7 @@ def ver_evento(evento_id):
 
     {boton_pagar}
 
-    <a href="/static/documentos/{evento['deslinde_archivo']}" target="_blank"
+    <a href="/documento_archivo/{evento['deslinde_archivo']}" target="_blank"
     style="
     padding:10px 18px;
     background:#ef6c00;
@@ -3874,7 +3894,7 @@ def inscribirse(evento_id):
                             fecha_evento,
                             "Inscripción gratuita",
                             numero,
-                            f"{BASE_URL}/static/eventos/{imagen_evento}"
+                            f"{BASE_URL.rstrip('/')}{url_archivo('eventos', imagen_evento)}"
                         )
 
                     except Exception as e:
