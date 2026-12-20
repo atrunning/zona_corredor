@@ -5744,6 +5744,8 @@ def exportar_excel(evento_id):
 
         i.estado_pago,
 
+        d.participantes_por_inscripcion,
+
         pay.monto_total AS monto_pagado,
         pay.fecha_pago,
 
@@ -5849,6 +5851,10 @@ def exportar_excel(evento_id):
     cursor.execute(query, params)
 
     datos = cursor.fetchall()
+    incluir_corredor_2 = any(
+        int(d.get("participantes_por_inscripcion") or 1) >= 2
+        for d in datos
+    )
 
     # =========================
     # CAMPOS EXTRA
@@ -5935,6 +5941,11 @@ def exportar_excel(evento_id):
         "Fecha inscripción",
         "Dorsal"
     ]
+
+    inicio_corredor_2 = headers.index("C2 Nombre")
+    fin_corredor_2 = headers.index("Distancia")
+    if not incluir_corredor_2:
+        del headers[inicio_corredor_2:fin_corredor_2]
 
     for campo in campos_extra:
         headers.append(campo["nombre"])
@@ -6191,6 +6202,9 @@ def exportar_excel(evento_id):
 
             d1["dorsal"] or ""
         ]
+
+        if not incluir_corredor_2:
+            del fila[inicio_corredor_2:fin_corredor_2]
 
         # =========================
         # CAMPOS EXTRA
