@@ -1,0 +1,58 @@
+<style>
+.dm{max-width:1050px;margin:auto;color:#243447;font-family:Arial,sans-serif}
+.dm .box{padding:18px;border:1px solid #d9e2eb;border-radius:10px;margin:16px 0;background:#fff}
+.dm .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px}
+.dm label{display:block;margin:6px 0}.dm input:not([type=checkbox]),.dm select{box-sizing:border-box;width:100%;padding:9px;border:1px solid #bac8d6;border-radius:5px}
+.dm button,.dm .btn{display:inline-block;background:#1976d2;color:white;border:0;border-radius:6px;padding:10px 16px;text-decoration:none;cursor:pointer;margin:4px 4px 4px 0}
+.dm .secondary{background:#526578}.dm .warn{background:#fff0cc;padding:12px;border-radius:6px}
+@media(max-width:600px){.dm .box{padding:12px}.dm .grid{grid-template-columns:1fr}.dm button,.dm .btn{box-sizing:border-box;max-width:100%}}
+.dm .scroll{overflow-x:auto}.dm table{border-collapse:collapse;width:100%}.dm th,.dm td{text-align:left;padding:9px;border-bottom:1px solid #ddd;white-space:nowrap}
+</style>
+<main class="dm">
+<a class="btn secondary" href="/evento/{{ evento_id }}/inscriptos">← Volver a inscripciones</a>
+<h1>Asignación masiva de dorsales</h1>
+<h2>{{ evento.nombre }}</h2>
+<p>Se asigna un dorsal por inscripción, también en dúos y postas. Los dorsales existentes se conservan.</p>
+{% if error %}<p class="warn" role="alert">{{ error }}</p>{% endif %}
+{% if resultado is not none %}
+<div class="box" role="status"><h2>Asignación completada</h2><p>{{ resultado|length }} dorsales asignados.</p><p>Dorsales utilizados: {{ resultado|join(', ') }}</p></div>
+{% endif %}
+<form method="post" class="box">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="accion" value="previsualizar">
+<div class="grid">
+<label>Distancia<select name="distancia"><option value="0">Todas las distancias</option>
+{% for d in distancias %}<option value="{{ d.id }}" {% if valores.distancia|string == d.id|string %}selected{% endif %}>{{ d.nombre }}</option>{% endfor %}</select></label>
+<label>Dorsal inicial<input required type="number" min="1" max="2147483647" name="inicial" value="{{ valores.inicial }}"></label>
+<label>Dorsal final<input required type="number" min="1" max="2147483647" name="final" value="{{ valores.final }}"></label>
+<label>Orden<select name="orden">
+{% for k,v in [('nombre','Apellido y nombre'),('inscripcion','Fecha de inscripción'),('pago','Fecha de pago'),('sexo_categoria','Sexo y categoría')] %}
+<option value="{{ k }}" {% if valores.orden == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+</div>
+<fieldset><legend>Estados de pago</legend>
+{% for k,v in [('pagado','Pagados'),('gratis','Gratuitos'),('bonificado','Bonificados'),('pendiente','Pendientes')] %}
+<label><input type="checkbox" name="estados" value="{{ k }}" {% if k in valores.estados %}checked{% endif %}> {{ v }}</label>{% endfor %}
+</fieldset>
+<button>Ver vista previa</button>
+</form>
+{% if plan %}
+<section class="box"><h2>Vista previa</h2>
+<p>Total seleccionado: {{ plan.total }} · Ya numerados: {{ plan.ya_numerados }} · Por numerar: {{ plan.pendientes }}</p>
+<p>Ocupados en el rango: {{ plan.ocupados }} · Disponibles: {{ plan.disponibles }}</p>
+{% if plan.diferencia < 0 %}<p class="warn">{% if plan.diferencia == -1 %}Falta 1 dorsal{% else %}Faltan {{ -plan.diferencia }} dorsales{% endif %}. No se asignará ninguno.</p>
+{% else %}<p>Sobrantes: {{ plan.diferencia }}</p>{% endif %}
+{% if plan.filas %}
+<div class="scroll"><table><thead><tr><th>Inscripción</th><th>Apellido y nombre</th><th>Distancia</th><th>Pago</th><th>Dorsal propuesto</th></tr></thead>
+<tbody>{% for f in plan.filas %}<tr><td>{{ f.numero_inscripcion }}</td><td>{{ f.apellido }}, {{ f.nombre }}</td><td>{{ f.distancia }}</td><td>{{ f.pago }}</td><td>{{ f.propuesto if f.propuesto is not none else '—' }}</td></tr>{% endfor %}</tbody></table></div>
+{% if plan.diferencia >= 0 %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="accion" value="confirmar">
+<input type="hidden" name="huella" value="{{ huella }}">
+{% for k in ['inicial','final','distancia','orden'] %}<input type="hidden" name="{{ k }}" value="{{ valores[k] }}">{% endfor %}
+{% for e in valores.estados %}<input type="hidden" name="estados" value="{{ e }}">{% endfor %}
+<button>Confirmar asignación</button><a class="btn secondary" href="/evento/{{ evento_id }}/dorsales/masiva">Cancelar</a>
+</form>
+{% else %}<a class="btn secondary" href="/evento/{{ evento_id }}/dorsales/masiva">Cancelar</a>{% endif %}
+{% elif plan.diferencia >= 0 %}<p>No hay inscripciones por numerar.</p>{% endif %}
+</section>{% endif %}
+</main>

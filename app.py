@@ -18,6 +18,7 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
 app.secret_key = "12356"
 from routes.organizador import organizador_bp
+from routes.dorsales import bp as dorsales_bp
 from routes.eventos import eventos_bp
 from flask import session, redirect, url_for
 import re
@@ -57,6 +58,7 @@ def slugify(texto):
     return texto
 
 app.register_blueprint(organizador_bp)
+app.register_blueprint(dorsales_bp)
 app.register_blueprint(eventos_bp)
 print("🔥 VERSION NUEVA 1.6.10 🔥")
 
@@ -82,6 +84,7 @@ def layout(contenido, menu=True, evento_id=None, eventos=None):
             <a href="/organizador">📋 Eventos</a>
             <a href="/evento/{evento_id}/panel">Panel</a><br><br>
             <a href="/evento/{evento_id}/inscriptos">Inscriptos</a><br><br>
+            <a href="/evento/{evento_id}/dorsales/masiva">🏷️ Asignación masiva de dorsales</a><br><br>
             <a href="/evento/{evento_id}/exportar">Exportar inscriptos</a><br><br>
             <a href="/evento/{evento_id}/exportar_seguro">Exportar seguro</a><br><br>
             <a href="/evento/{evento_id}/cupones">🎟️ Cupones de descuento</a><br><br>

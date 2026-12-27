@@ -263,6 +263,7 @@ def ver_inscriptos(evento_id):
     </a>
 
     <h1>Inscriptos del evento</h1>
+    <a href="/evento/{evento_id}/dorsales/masiva" style="display:inline-block;background:#1976d2;color:white;padding:10px 16px;border-radius:6px;text-decoration:none;margin-bottom:12px">Asignación masiva de dorsales</a>
     """
 
     # -------------------
@@ -2675,6 +2676,9 @@ def editar_campo(campo_id):
 @organizador_bp.route("/inscripcion/<numero>", methods=["GET","POST"])
 def editar_inscripcion(numero):
 
+    if not session.get("organizador_id"):
+        return "Acceso denegado", 403
+
     salida = ""
     tab = request.args.get("tab", "resumen")
 
@@ -2693,6 +2697,16 @@ def editar_inscripcion(numero):
         """
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT i.id FROM inscripciones i
+        JOIN eventos e ON e.id = i.evento_id
+        WHERE i.numero_inscripcion = %s AND e.organizador_id = %s
+    """, (numero, session["organizador_id"]))
+    if not cursor.fetchone():
+        cursor.close()
+        conn.close()
+        return "Acceso denegado", 403
 
     def cerrar_recursos_edicion():
         import logging
@@ -2786,6 +2800,16 @@ def editar_inscripcion(numero):
             team_nombre = " ".join(team_nombre.split())
             dorsal = request.form.get("dorsal") or None
             distancia_id = request.form.get("distancia_id")
+
+            # Compartir el bloqueo del evento con la asignación masiva.
+            cursor.execute("SELECT evento_id FROM inscripciones WHERE numero_inscripcion=%s", (numero,))
+            evento_edicion = cursor.fetchone()
+            if not evento_edicion:
+                conn.rollback()
+                cerrar_recursos_edicion()
+                return "Inscripción no encontrada", 404
+            cursor.execute("SELECT id FROM eventos WHERE id=%s FOR UPDATE", (evento_edicion["evento_id"],))
+            cursor.fetchone()
 
             cursor.execute("""
             SELECT id, evento_id, persona_id, distancia_id, estado_pago,
@@ -3269,6 +3293,7 @@ def editar_inscripcion(numero):
                     WHERE evento_id = %s
                     AND dorsal = %s
                     AND numero_inscripcion <> %s
+                    FOR UPDATE
                 """, (evento_id, dorsal, numero))
 
                 existe = cursor.fetchone()
