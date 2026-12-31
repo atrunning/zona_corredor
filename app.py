@@ -12,6 +12,9 @@ from stock_remeras import (
     validar_stock_talles,
 )
 from datetime import date, datetime
+from edades import (CRITERIOS, INSCRIPCION, calcular_edad, dentro_de_limites, columna_disponible,
+                    validar_edades_participantes,
+                    criterio_formulario, advertencia_cambio, AVISO_CAMBIO, CONFIRMAR_CAMBIO, selector_criterio)
 from zoneinfo import ZoneInfo
 
 app = Flask(__name__)
@@ -19,6 +22,8 @@ app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
 app.secret_key = "12356"
 from routes.organizador import organizador_bp
 from routes.dorsales import bp as dorsales_bp
+from routes.categorias import bp as categorias_bp
+from routes.asignacion_categorias import bp as asignacion_categorias_bp
 from routes.eventos import eventos_bp
 from flask import session, redirect, url_for
 import re
@@ -59,8 +64,10 @@ def slugify(texto):
 
 app.register_blueprint(organizador_bp)
 app.register_blueprint(dorsales_bp)
+app.register_blueprint(categorias_bp)
+app.register_blueprint(asignacion_categorias_bp)
 app.register_blueprint(eventos_bp)
-print("🔥 VERSION NUEVA 1.6.10 🔥")
+print("🔥 VERSION NUEVA 1.6.17 🔥")
 
 def layout(contenido, menu=True, evento_id=None, eventos=None):
 
@@ -85,6 +92,8 @@ def layout(contenido, menu=True, evento_id=None, eventos=None):
             <a href="/evento/{evento_id}/panel">Panel</a><br><br>
             <a href="/evento/{evento_id}/inscriptos">Inscriptos</a><br><br>
             <a href="/evento/{evento_id}/dorsales/masiva">🏷️ Asignación masiva de dorsales</a><br><br>
+            <a href="/evento/{evento_id}/categorias">🏅 Categorías</a><br><br>
+            <a href="/evento/{evento_id}/categorias/masiva">Asignación masiva de categorías</a><br><br>
             <a href="/evento/{evento_id}/exportar">Exportar inscriptos</a><br><br>
             <a href="/evento/{evento_id}/exportar_seguro">Exportar seguro</a><br><br>
             <a href="/evento/{evento_id}/cupones">🎟️ Cupones de descuento</a><br><br>
@@ -2706,7 +2715,7 @@ def inscribirse(evento_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
 
-    cursor.execute("SELECT nombre FROM eventos WHERE id = %s", (evento_id,))
+    cursor.execute("SELECT * FROM eventos WHERE id = %s", (evento_id,))
     evento = cursor.fetchone()
 
     nombre_evento = evento["nombre"] if evento else f"Evento {evento_id}"
@@ -2870,7 +2879,7 @@ def inscribirse(evento_id):
         <input type="date" name="fecha_nacimiento" value="{persona.get('fecha_nac','')}" required
         style="padding:10px;border:1px solid #ccc;border-radius:6px;">
 
-        <input type="number" name="edad" min="1" max="100" placeholder="Edad"
+        <input type="number" name="edad" readonly placeholder="Edad"
         style="padding:10px;border:1px solid #ccc;border-radius:6px;">
 
         <select
@@ -2991,24 +3000,6 @@ def inscribirse(evento_id):
             </select>
             
             <script>
-
-            document.getElementById("fecha_nacimiento2").addEventListener("change", function(){
-
-                let nacimiento = new Date(this.value);
-
-                let hoy = new Date();
-
-                let edad = hoy.getFullYear() - nacimiento.getFullYear();
-
-                let m = hoy.getMonth() - nacimiento.getMonth();
-
-                if(m < 0 || (m === 0 && hoy.getDate() < nacimiento.getDate())){
-                    edad--;
-                }
-
-                document.getElementById("edad2").value = edad;
-
-            });
 
             </script>
             """
@@ -3178,9 +3169,34 @@ def inscribirse(evento_id):
         });
         </script>
         """
+        import json
+        config_edad = json.dumps({"criterio": evento.get("criterio_edad") or INSCRIPCION,
+                                  "fecha": str(evento["fecha"])})
+        salida += """<script>
+        const configEdad = __CONFIG__;
+        function edadVista(valor) {
+            if (!valor) return "";
+            const [y,m,d] = valor.split("-").map(Number);
+            const hoy = new Date();
+            const ref = configEdad.criterio === "inscripcion"
+                ? [hoy.getFullYear(), hoy.getMonth()+1, hoy.getDate()]
+                : configEdad.fecha.split("-").map(Number);
+            return ref[0]-y-(configEdad.criterio !== "anio_calendario" &&
+                (ref[1]<m || (ref[1]===m && ref[2]<d)) ? 1 : 0);
+        }
+        function actualizarEdadVista() {
+            const a = document.querySelector('[name="fecha_nacimiento"]');
+            const b = document.querySelector('[name="edad"]');
+            const c = document.getElementById("fecha_nacimiento2");
+            const d = document.getElementById("edad2");
+            if (a && b) b.value = edadVista(a.value);
+            if (c && d) d.value = edadVista(c.value);
+        }
+        document.addEventListener("input", actualizarEdadVista);
+        actualizarEdadVista();
+        </script>""".replace("__CONFIG__", config_edad)
         cursor.close()
         conn.close()
-
         return salida
 
     # --------------------------------------
@@ -3264,11 +3280,10 @@ def inscribirse(evento_id):
 
         fecha_nac = datetime.strptime(fecha_nac, "%Y-%m-%d").date()
 
-        hoy = date.today()
-
-        edad = hoy.year - fecha_nac.year - (
-            (hoy.month, hoy.day) < (fecha_nac.month, fecha_nac.day)
-        )
+        cursor.execute("SELECT * FROM eventos WHERE id=%s", (evento_id,))
+        evento_edad = cursor.fetchone()
+        edad = calcular_edad(fecha_nac, evento_edad.get("criterio_edad") or INSCRIPCION,
+                             fecha_evento=evento_edad["fecha"])
 
         # 🔥 traer limites de edad
         
@@ -3291,7 +3306,7 @@ def inscribirse(evento_id):
             edad_min = dist.get("edad_min")
             edad_max = dist.get("edad_max")
 
-            if edad_min is not None and edad < edad_min:
+            if edad_min is not None and not dentro_de_limites(edad, minimo=edad_min):
                 cursor.close()
                 conn.close()
                 return f"""
@@ -3328,7 +3343,7 @@ def inscribirse(evento_id):
                 </div>
                 """
 
-            if edad_max is not None and edad > edad_max:
+            if edad_max is not None and not dentro_de_limites(edad, maximo=edad_max):
                 cursor.close()
                 conn.close()
                 return f"""
@@ -3388,6 +3403,23 @@ def inscribirse(evento_id):
         nombre2 = request.form.get("nombre2", "").strip()
         apellido2 = request.form.get("apellido2", "").strip()
         fecha_nacimiento2 = request.form.get("fecha_nacimiento2", "").strip()
+        if dni2 and fecha_nacimiento2:
+            try:
+                edad_segundo = calcular_edad(fecha_nacimiento2,
+                    evento_edad.get("criterio_edad") or INSCRIPCION, fecha_evento=evento_edad["fecha"])
+            except ValueError:
+                cursor.close()
+                conn.close()
+                return "<h2>La fecha de nacimiento del segundo corredor no es válida.</h2>", 400
+            cursor.execute("SELECT validar_edad, edad_min, edad_max FROM distancias WHERE id=%s", (distancia_id,))
+            limites = cursor.fetchone()
+            if limites["validar_edad"] and validar_edades_participantes(
+                [fecha_nacimiento2], evento_edad.get("criterio_edad") or INSCRIPCION,
+                evento_edad["fecha"], limites["edad_min"], limites["edad_max"]
+            ):
+                cursor.close()
+                conn.close()
+                return "<h2>El segundo corredor no cumple los límites de edad de la distancia.</h2>", 400
         genero2 = request.form.get("genero2", "").strip().upper()
         talle_remera2 = request.form.get("talle_remera2", "").strip()
 
@@ -3401,7 +3433,7 @@ def inscribirse(evento_id):
 
         fecha_nacimiento = request.form.get("fecha_nacimiento", "").strip()
         
-        edad_evento = edad        
+        edad_evento = calcular_edad(fecha_nac, INSCRIPCION)
 
         edad_ingresada = request.form.get("edad", "").strip()
 
@@ -4609,6 +4641,16 @@ def editar_evento(evento_id):
 
         nombre = request.form["nombre"]
         fecha = request.form["fecha"]
+        criterio = criterio_formulario(request.form.get("criterio_edad") or evento.get("criterio_edad") or INSCRIPCION)
+        tiene_columna = columna_disponible(cursor)
+        if criterio != INSCRIPCION and not tiene_columna:
+            cursor.close()
+            conn.close()
+            return "Aplicá la migración de criterio de edad.", 400
+        if advertencia_cambio(cursor, evento_id, evento, fecha, criterio) and not request.form.get("confirmar_edad"):
+            cursor.close()
+            conn.close()
+            return "Confirmá el cambio de fecha o criterio. " + AVISO_CAMBIO, 400
         hora_form = request.form.get("hora")
         hora = hora_form if hora_form else evento.get("hora")
         lugar = request.form["lugar"]
@@ -4629,6 +4671,8 @@ def editar_evento(evento_id):
         """, (nombre, fecha, hora, lugar, provincia,
               direccion, latitud, longitud, evento_id))
 
+        if tiene_columna:
+            cursor.execute("UPDATE eventos SET criterio_edad=%s WHERE id=%s", (criterio, evento_id))
         conn.commit()
         conn.close()
 
@@ -4636,7 +4680,8 @@ def editar_evento(evento_id):
 
     conn.close()
 
-    return render_template("editar_evento.html", evento=evento)
+    return render_template("editar_evento.html", evento=evento, criterios=CRITERIOS,
+                           actual=evento.get("criterio_edad") or INSCRIPCION)
 
 @app.route("/evento/<int:evento_id>/toggle_publicado")
 def toggle_publicado(evento_id):

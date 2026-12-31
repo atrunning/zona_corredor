@@ -1,0 +1,19 @@
+<h2>Editar evento</h2>
+<form method="post">
+  <label>Nombre <input name="nombre" required value="{{ evento.nombre }}"></label><br>
+  <label>Fecha <input type="date" name="fecha" required value="{{ evento.fecha }}"></label><br>
+  <label>Hora <input type="time" name="hora"></label><br>
+  <label>Lugar <input name="lugar" required value="{{ evento.lugar }}"></label><br>
+  <label>Provincia <input name="provincia" required value="{{ evento.provincia }}"></label><br>
+  <label>Dirección <input name="direccion" value="{{ evento.direccion or '' }}"></label><br>
+  <label>Latitud <input name="latitud" value="{{ evento.latitud or '' }}"></label><br>
+  <label>Longitud <input name="longitud" value="{{ evento.longitud or '' }}"></label><br>
+  <label>Criterio de edad
+    <select name="criterio_edad">
+      {% for k,v in criterios.items() %}<option value="{{ k }}" {% if k == actual %}selected{% endif %}>{{ v }}</option>{% endfor %}
+    </select>
+  </label>
+  <p>Los cambios de fecha o criterio pueden producir diferencias de edad. Las inscripciones existentes se conservan.</p>
+  <label><input type="checkbox" name="confirmar_edad" value="1"> Confirmo el cambio si existen inscripciones.</label><br>
+  <button>Guardar</button>
+</form>

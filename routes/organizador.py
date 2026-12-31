@@ -1,4 +1,7 @@
 from flask import Blueprint, request, jsonify, redirect
+from edades import (CRITERIOS, INSCRIPCION, calcular_edad, columna_disponible,
+                    criterio_formulario, selector_criterio, advertencia_cambio,
+                    AVISO_CAMBIO, CONFIRMAR_CAMBIO, datos_edad_evento, edad_inscripcion)
 from db import get_db_connection
 from almacenamiento import guardar_archivo, servir_archivo, url_archivo
 from cupones import CONDICION_USO_CUPON, reservar_uso_cupon
@@ -10,7 +13,7 @@ from flask import send_file
 from openpyxl import Workbook
 import io
 from flask import session, redirect
-from datetime import datetime
+from datetime import date, datetime
 from stock_remeras import (
     contar_seleccionados,
     guardar_talle_participante,
@@ -109,7 +112,8 @@ def ver_inscriptos(evento_id):
         p.nombre,
         p.apellido,
         p.dni,
-        p.fecha_nac,
+        p.fecha_nac, p.genero, i.fecha_inscripcion, i.edad_evento,
+        c.nombre AS categoria,
         d.nombre AS distancia,
         p.email,
         p.celular,
@@ -123,6 +127,7 @@ def ver_inscriptos(evento_id):
     FROM inscripciones i
     JOIN personas p ON p.id = i.persona_id
     JOIN distancias d ON d.id = i.distancia_id
+    LEFT JOIN categorias c ON c.id = i.categoria_id
     LEFT JOIN teams t ON p.team_id = t.id
     WHERE i.evento_id = %s
     """
@@ -231,6 +236,7 @@ def ver_inscriptos(evento_id):
     )
 
     inscriptos = cursor.fetchall()
+    evento_edad = datos_edad_evento(cursor, evento_id)
     # ---------------------------
     # Campos extra del evento
     # ---------------------------
@@ -263,7 +269,8 @@ def ver_inscriptos(evento_id):
     </a>
 
     <h1>Inscriptos del evento</h1>
-    <a href="/evento/{evento_id}/dorsales/masiva" style="display:inline-block;background:#1976d2;color:white;padding:10px 16px;border-radius:6px;text-decoration:none;margin-bottom:12px">Asignación masiva de dorsales</a>
+    <a href="/evento/{evento_id}/dorsales/masiva"
+       style="display:inline-block;background:#1976d2;color:white;padding:10px 16px;border-radius:6px;text-decoration:none;margin-bottom:12px">Asignación masiva de dorsales</a>
     """
 
     # -------------------
@@ -443,6 +450,7 @@ def ver_inscriptos(evento_id):
     <th>Documento</th>
     <th>Edad</th>
     <th>Competición</th>
+    <th>Categoría</th>
     <th>Team</th>
     <th>Número</th>
     <th>Estado</th>
@@ -474,8 +482,7 @@ def ver_inscriptos(evento_id):
         edad = "-"
 
         if ins["fecha_nac"]:
-            from datetime import date
-            edad = date.today().year - ins["fecha_nac"].year 
+            edad = edad_inscripcion(ins["fecha_nac"], evento_edad, ins)
 
         estado_db = ins["estado_pago"]
 
@@ -522,6 +529,7 @@ def ver_inscriptos(evento_id):
         <td>{ins['dni']}</td>
         <td>{edad}</td>
         <td>{ins['distancia']}</td>
+        <td>{ins['categoria'] or '-'}</td>
         <td>{team}</td>
         <td>{ins['dorsal'] if ins['dorsal'] else '-'}</td>
         <td>{estado}</td>
@@ -908,6 +916,8 @@ def inscripcion_manual(evento_id):
                 conn.close()
                 return "<h2>Este cupón alcanzó el máximo de usos.</h2>"
         # Crear inscripción SIN numero primero
+        evento_edad = datos_edad_evento(cursor, evento_id)
+        edad = calcular_edad(fecha_nac, INSCRIPCION)
         cursor.execute("""
         INSERT INTO inscripciones
         (
@@ -916,15 +926,16 @@ def inscripcion_manual(evento_id):
             distancia_id,
             estado_pago,
             talle_remera,
-            fecha_inscripcion,
+            fecha_inscripcion, edad_evento,
             cupon_id
         )
-        VALUES (%s,%s,%s,'pendiente',%s,NOW(),%s)
+        VALUES (%s,%s,%s,'pendiente',%s,NOW(),%s,%s)
         """, (
             persona_id,
             evento_id,
             distancia_id,
             talle_remera,
+            edad,
             cupon_id
         ))
 
@@ -1954,6 +1965,7 @@ def nuevo_evento():
     <input type="date" name="fecha" required>
 
     <br><br>
+    {selector_criterio()}
 
     Hora<br>
     <input type="time" name="hora"
@@ -2029,6 +2041,7 @@ def nuevo_evento():
 
     nombre = request.form["nombre"]
     fecha = request.form["fecha"]
+    criterio = criterio_formulario(request.form.get("criterio_edad") or INSCRIPCION)
     hora = request.form["hora"]
     lugar = request.form["lugar"]
     provincia = request.form["provincia"]
@@ -2097,6 +2110,15 @@ def nuevo_evento():
     deslinde_activo,
     deslinde_archivo
     ))
+
+    evento_nuevo_id = cursor.lastrowid
+    if columna_disponible(cursor):
+        cursor.execute("UPDATE eventos SET criterio_edad=%s WHERE id=%s", (criterio, evento_nuevo_id))
+    elif criterio != INSCRIPCION:
+        conn.rollback()
+        cursor.close()
+        conn.close()
+        return "Aplicá la migración de criterio de edad antes de guardar.", 400
 
     conn.commit()
 
@@ -3437,6 +3459,7 @@ def editar_inscripcion(numero):
         i.dorsal,
         i.distancia_id,
         i.talle_remera,
+        c.nombre AS categoria,
         i.evento_id,           
 
         p.nombre,
@@ -3458,6 +3481,7 @@ def editar_inscripcion(numero):
     FROM inscripciones i
     JOIN personas p ON p.id = i.persona_id
     JOIN distancias d ON d.id = i.distancia_id
+    LEFT JOIN categorias c ON c.id = i.categoria_id
     LEFT JOIN teams t ON p.team_id = t.id
     WHERE i.numero_inscripcion=%s
     """, (numero,))
@@ -3466,6 +3490,7 @@ def editar_inscripcion(numero):
 
 
     inscripcion_id = ins["id"]
+    evento_edad = datos_edad_evento(cursor, evento_id)
 
     # -------------------------
     # PARTICIPANTES INSCRIPCIÓN
@@ -3682,6 +3707,7 @@ def editar_inscripcion(numero):
     <h2>Resumen</h2>
 
     Código: {ins['numero_inscripcion']}<br><br>
+    Categoría: {ins.get('categoria') or '-'}<br><br>
 
     Dorsal<br>
     <input
@@ -3784,6 +3810,10 @@ def editar_inscripcion(numero):
                 <b>Fecha nacimiento:</b>
                 {fecha_participante or '-'}<br>
 
+                <b>Edad:</b>
+                {edad_inscripcion(participante.get('fecha_nac'), evento_edad, ins, participante['orden'] == 1) if participante.get('fecha_nac') else '-'}
+                ({CRITERIOS.get(evento_edad['criterio'], '-')})<br>
+
                 <b>Talle remera:</b>
                 {participante.get('talle_remera') or '-'}
             </div>
@@ -3860,6 +3890,7 @@ def editar_inscripcion(numero):
             <input
                 type="text"
                 id="edad"
+                value="{edad_inscripcion(ins.get('fecha_nac'), evento_edad, ins) if ins.get('fecha_nac') else ''}"
                 readonly
                 style="background:#eee;width:70px"
             >
@@ -4047,14 +4078,8 @@ def editar_inscripcion(numero):
             edad = ""
 
             if fecha_nac_obj:
-                from datetime import date
 
-                hoy = date.today()
-
-                edad = hoy.year - fecha_nac_obj.year - (
-                    (hoy.month, hoy.day) <
-                    (fecha_nac_obj.month, fecha_nac_obj.day)
-                )
+                edad = edad_inscripcion(fecha_nac_obj, evento_edad, ins, participante["orden"] == 1)
 
                 fecha_nac = fecha_nac_obj.strftime("%Y-%m-%d")
             else:
@@ -4325,29 +4350,16 @@ def editar_inscripcion(numero):
     <script>
 
     function calcularEdad(){
-        let fechaInput = document.querySelector("input[name='fecha_nac']")
-        let edadInput = document.getElementById("edad")
-
-        if(!fechaInput || !edadInput) return
-
-        let fecha = fechaInput.value
-        if(!fecha){
-            edadInput.value = ""
-            return
-        }
-
-        let hoy = new Date()
-        let fn = new Date(fecha)
-
-        let edad = hoy.getFullYear() - fn.getFullYear()
-
-        let m = hoy.getMonth() - fn.getMonth()
-
-        if(m < 0 || (m === 0 && hoy.getDate() < fn.getDate())){
-            edad--
-        }
-
-        edadInput.value = edad
+        const entrada = document.querySelector("input[name='fecha_nac']");
+        const salida = document.getElementById("edad");
+        if (!entrada || !salida || !entrada.value) return;
+        const [y,m,d] = entrada.value.split("-").map(Number);
+        const criterio = "__CRITERIO_EDAD__";
+        const referencia = "__REFERENCIA_EDAD__";
+        let [ry,rm,rd] = referencia.split("-").map(Number);
+        let edad = ry-y;
+        if (criterio !== "anio_calendario" && (rm<m || (rm===m && rd<d))) edad--;
+        salida.value = edad;
     }
 
     // CLAVE: esperar un poquito
@@ -4361,7 +4373,9 @@ def editar_inscripcion(numero):
     })
 
     </script>
-    """
+    """.replace("__CRITERIO_EDAD__", evento_edad["criterio"]).replace(
+        "__REFERENCIA_EDAD__", str(evento_edad["fecha_evento"] if evento_edad["criterio"] != INSCRIPCION
+                                  else ins["fecha_inscripcion"] or date.today())[:10])
 
 
     salida += "<script>const teams = ["
@@ -4714,9 +4728,19 @@ def editar_evento(evento_id):
         # 🔹 traer evento actual para conservar archivos existentes
         cursor.execute("SELECT * FROM eventos WHERE id=%s", (evento_id,))
         evento = cursor.fetchone()
+        criterio = criterio_formulario(request.form.get("criterio_edad") or evento.get("criterio_edad") or INSCRIPCION)
+        tiene_columna = columna_disponible(cursor)
+        if criterio != INSCRIPCION and not tiene_columna:
+            cursor.close()
+            conn.close()
+            return "Aplicá la migración de criterio de edad antes de guardar.", 400
 
         nombre = request.form["nombre"]
         fecha = request.form["fecha"]
+        if advertencia_cambio(cursor, evento_id, evento, fecha, criterio) and not request.form.get("confirmar_edad"):
+            cursor.close()
+            conn.close()
+            return "Confirmá el cambio de fecha o criterio en el formulario. " + AVISO_CAMBIO, 400
         hora_form = request.form.get("hora")
         hora = hora_form if hora_form else evento.get("hora")
         lugar = request.form["lugar"]
@@ -4794,6 +4818,8 @@ def editar_evento(evento_id):
             deslinde_activo,
             evento_id
         ))
+        if tiene_columna:
+            cursor.execute("UPDATE eventos SET criterio_edad=%s WHERE id=%s", (criterio, evento_id))
 
         conn.commit()
         cursor.close()
@@ -4834,6 +4860,9 @@ def editar_evento(evento_id):
 
     Fecha<br>
     <input type="date" name="fecha" value="{evento.get('fecha','')}"><br><br>
+    {selector_criterio(evento.get("criterio_edad") or INSCRIPCION, "criterio_edad" in evento)}
+    <p>{AVISO_CAMBIO}</p>
+    {CONFIRMAR_CAMBIO}<br><br>
 
     Hora<br>
     <input type="time" name="hora" value="{str(hora)[:5] if hora else ''}"><br><br>
@@ -5651,6 +5680,7 @@ def exportar_excel(evento_id):
         ip.orden AS orden_participante,
 
         e.nombre AS evento,
+        i.fecha_inscripcion, i.edad_evento,
         i.numero_inscripcion,
 
         p.nombre,
@@ -5777,6 +5807,7 @@ def exportar_excel(evento_id):
 
         params.append(distancia)
 
+    evento_edad = datos_edad_evento(cursor, evento_id)
     cursor.execute(query, params)
 
     datos = cursor.fetchall()
@@ -5887,17 +5918,9 @@ def exportar_excel(evento_id):
 
     from datetime import date
 
-    def calcular_edad(fecha_nac):
-
-        if not fecha_nac:
-            return ""
-
-        hoy = date.today()
-
-        return hoy.year - fecha_nac.year - (
-            (hoy.month, hoy.day) <
-            (fecha_nac.month, fecha_nac.day)
-        )
+    def edad_exportada(fecha_nac, fila, principal=True):
+        valor = edad_inscripcion(fecha_nac, evento_edad, fila, principal)
+        return "" if valor is None else valor
 
     # =========================
     # CARGAR RESPUESTAS EXTRA
@@ -5995,6 +6018,10 @@ def exportar_excel(evento_id):
 
             estado_txt = "Vencido"
 
+        elif d1["estado_pago"] == "gratis":
+
+            estado_txt = "Gratis"
+
         else:
 
             estado_txt = "Pendiente"
@@ -6003,9 +6030,7 @@ def exportar_excel(evento_id):
         # DATOS CORREDOR 1
         # =========================
 
-        edad1 = calcular_edad(
-            d1["fecha_nac"]
-        )
+        edad1 = edad_exportada(d1["fecha_nac"], d1)
 
         talle1 = (
             d1["talle_remera_participante"]
@@ -6019,9 +6044,7 @@ def exportar_excel(evento_id):
 
         if d2:
 
-            edad2 = calcular_edad(
-                d2["fecha_nac"]
-            )
+            edad2 = edad_exportada(d2["fecha_nac"], d2, False)
 
             talle2 = (
                 d2["talle_remera_participante"]
@@ -6198,6 +6221,7 @@ def exportar_seguro(evento_id):
         p.nombre,
         p.dni,
         p.fecha_nac,
+        i.fecha_inscripcion, i.edad_evento,
         p.genero,
         p.ciudad,
         d.nombre AS distancia,
@@ -6215,6 +6239,7 @@ def exportar_seguro(evento_id):
     """, (evento_id,))
 
     datos = cursor.fetchall()
+    evento_edad = datos_edad_evento(cursor, evento_id)
     cursor.close()
     conn.close()
 
@@ -6246,9 +6271,7 @@ def exportar_seguro(evento_id):
         # calcular edad
         edad = ""
         if d["fecha_nac"]:
-            hoy = date.today()
-            fn = d["fecha_nac"]
-            edad = hoy.year - fn.year - ((hoy.month, hoy.day) < (fn.month, fn.day))
+            edad = edad_inscripcion(d["fecha_nac"], evento_edad, d)
 
         ws.append([
             d["evento"],

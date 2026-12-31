@@ -1,0 +1,38 @@
+<style>
+.ac{max-width:1100px;margin:auto;font-family:Arial,sans-serif;color:#253447}
+.ac section,.ac fieldset{border:1px solid #d6dfe8;border-radius:8px;padding:15px;margin:14px 0}
+.ac label{display:block;margin:7px 0}.ac button,.ac .btn{background:#1976d2;color:white;padding:10px 15px;border:0;border-radius:5px;cursor:pointer;text-decoration:none}
+.ac .warn{background:#fff0cc;padding:12px}.ac .scroll{overflow-x:auto}.ac table{border-collapse:collapse;width:100%}.ac td,.ac th{padding:8px;text-align:left;border-bottom:1px solid #ddd}
+</style>
+<main class="ac">
+<a class="btn" href="/evento/{{ evento_id }}/panel">Volver al panel</a>
+<h1>Asignación masiva de categorías</h1><h2>{{ nombre }}</h2>
+<p>Criterio de edad: {{ criterio }}</p>
+{% if error %}<p class="warn" role="alert">{{ error }}</p>{% endif %}
+{% if resultado is not none %}<p role="status">Categorías actualizadas: {{ resultado }}.</p>{% endif %}
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="accion" value="previsualizar">
+<fieldset><legend>Distancias individuales</legend>
+<p>Sin selección se incluyen todas las distancias individuales.</p>
+{% for d in distancias %}<label><input type="checkbox" name="distancias" value="{{ d.id }}" {% if d.id in filtros.distancias %}checked{% endif %}> {{ d.nombre }}</label>{% endfor %}
+</fieldset>
+<fieldset><legend>Estados</legend>
+{% for k,v in [('pagado','Pagados'),('gratis','Gratuitos'),('bonificado','Bonificados'),('pendiente','Pendientes')] %}
+<label><input type="checkbox" name="estados" value="{{ k }}" {% if k in filtros.estados %}checked{% endif %}> {{ v }}</label>{% endfor %}
+</fieldset>
+<label><input type="checkbox" name="recalcular" value="1" {% if filtros.recalcular %}checked{% endif %}> Recalcular categorías existentes</label>
+<button>Ver vista previa</button></form>
+{% if plan %}
+<section><h2>Vista previa</h2>
+<p>Seleccionadas {{ plan.resumen.seleccionadas }} · Nuevas {{ plan.resumen.nuevas }} · Conservadas {{ plan.resumen.conservadas }} · Modificadas {{ plan.resumen.modificadas }}</p>
+<p>Sin coincidencia {{ plan.resumen.sin_categoria }} · Ambiguas {{ plan.resumen.ambiguas }} · Dúos y postas excluidos del evento (según estados elegidos) {{ plan.resumen.equipos_excluidos }}</p>
+{% if plan.resumen.ambiguas %}<p class="warn">Las coincidencias ambiguas se conservarán sin cambios.</p>{% endif %}
+<div class="scroll"><table><thead><tr><th>Dorsal</th><th>Apellido y nombre</th><th>Sexo</th><th>Edad</th><th>Distancia</th><th>Actual</th><th>Propuesta</th><th>Resultado</th></tr></thead>
+<tbody>{% for f in plan.filas %}<tr><td>{{ f.dorsal or '—' }}</td><td>{{ f.apellido }}, {{ f.nombre }}</td><td>{{ f.genero or '—' }}</td><td>{{ f.edad if f.edad is not none else '—' }}</td><td>{{ f.distancia }}</td><td>{{ f.actual_nombre }}</td><td>{{ f.propuesta_nombre }}</td><td>{{ f.motivo }}</td></tr>{% endfor %}</tbody></table></div>
+{% if plan.resumen.nuevas or plan.resumen.modificadas %}
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="accion" value="confirmar"><input type="hidden" name="huella" value="{{ firma }}">
+{% for d in filtros.distancias %}<input type="hidden" name="distancias" value="{{ d }}">{% endfor %}
+{% for e in filtros.estados %}<input type="hidden" name="estados" value="{{ e }}">{% endfor %}
+{% if filtros.recalcular %}<input type="hidden" name="recalcular" value="1">{% endif %}
+<button>Confirmar asignación</button> <a class="btn" href="/evento/{{ evento_id }}/categorias/masiva">Cancelar</a></form>
+{% endif %}</section>{% endif %}
+</main>

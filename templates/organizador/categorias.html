@@ -1,0 +1,108 @@
+<style>
+.cat{max-width:1050px;margin:auto;font-family:Arial,sans-serif;color:#253447}
+.cat section,.cat article{border:1px solid #d6dfe8;border-radius:9px;padding:16px;margin:14px 0}
+.cat .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}
+.cat label{display:block;margin:7px 0}.cat input:not([type=checkbox]),.cat select{box-sizing:border-box;width:100%;padding:8px;border:1px solid #aebbc9;border-radius:5px}
+.cat button,.cat .btn{background:#1976d2;color:white;padding:9px 14px;border:0;border-radius:5px;cursor:pointer;text-decoration:none;margin:4px}
+.cat .danger{background:#b3261e}.cat .error{background:#ffe7e3;padding:12px}.cat .ok{background:#dcf5df;padding:12px}
+.cat details{margin:10px 0}.cat .scroll{overflow-x:auto}.cat table{border-collapse:collapse;width:100%}.cat td,.cat th{padding:8px;text-align:left;border-bottom:1px solid #ddd}
+</style>
+{% macro token(accion) -%}
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="accion" value="{{ accion }}">
+{%- endmacro %}
+{% macro sexo(actual='X') -%}
+<select name="sexo">{% for k,v in [('X','Todos'),('F','Femenino'),('M','Masculino')] %}<option value="{{ k }}" {% if k==actual %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+{%- endmacro %}
+{% macro destinos() -%}
+<fieldset><legend>Distancias de destino</legend>
+{% for d in distancias %}<label><input type="checkbox" name="distancias" value="{{ d.id }}"> {{ d.nombre }}</label>{% endfor %}
+</fieldset>
+{%- endmacro %}
+<main class="cat">
+<a class="btn" href="/evento/{{ evento.id }}/panel">Volver al panel</a>
+<h1>Categorías</h1><h2>{{ evento.nombre }}</h2>
+<p><b>Criterio de edad:</b> {{ criterio or 'Edad al inscribirse' }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if guardado %}<p class="ok" role="status">Cambios guardados.</p>{% endif %}
+<section><h2>Crear categoría</h2>
+<p>Seleccioná varias distancias para crear la misma categoría en cada una.</p>
+<form method="post">{{ token('crear') }}
+<div class="grid"><label>Nombre<input name="nombre" maxlength="50" required></label>
+<label>Sexo{{ sexo() }}</label><label>Edad mínima<input type="number" min="0" max="150" name="minimo"></label>
+<label>Edad máxima<input type="number" min="0" max="150" name="maximo"></label></div>
+<p>Dejá ambos límites vacíos para una categoría sin restricción de edad. El máximo vacío indica sin límite superior.</p>
+{{ destinos() }}<button>Crear categoría</button></form></section>
+<section><h2>Generar bloques de categorías</h2>
+<p>Agregá bloques con sus límites e intervalo. Podés editar los bloques y revisar las categorías antes de guardar.</p>
+<form method="post" id="form-bloques">{{ token('previsualizar_bloques') }}
+<input type="hidden" name="bloques" id="bloques-json">
+<div id="lista-bloques"></div>
+<button type="button" id="agregar-bloque">Agregar bloque</button>
+<fieldset><legend>Distancias de destino</legend>
+{% for d in distancias %}<label><input type="checkbox" name="distancias" value="{{ d.id }}" {% if d.id in destinos_preview %}checked{% endif %}> {{ d.nombre }}</label>{% endfor %}
+</fieldset>
+<button>Vista previa</button>
+</form>
+<script>
+(() => {
+ const lista = document.getElementById('lista-bloques');
+ const iniciales = {{ bloques|tojson }};
+ function agregar(b = {}) {
+   const fila = document.createElement('fieldset');
+   fila.innerHTML = '<legend>Bloque</legend><div class="grid">' +
+     '<label>Nombre personalizado (prefijo)<input data-k="nombre" maxlength="40"></label>' +
+     '<label>Edad inicial<input data-k="inicio" type="number" min="0" max="150" step="1" required></label>' +
+     '<label>Edad final<input data-k="fin" type="number" min="0" max="150" step="1" required></label>' +
+     '<label>Intervalo en años<input data-k="paso" type="number" min="1" step="1" required></label>' +
+     '<label>Sexo<select data-k="sexo"><option value="X">Todos</option><option value="F">Femenino</option>' +
+     '<option value="M">Masculino</option><option value="FM">Femenino y masculino por separado</option></select></label>' +
+     '</div><button type="button" data-remove>Eliminar bloque</button>';
+   for (const el of fila.querySelectorAll('[data-k]')) {
+     const k = el.dataset.k;
+     el.value = k === 'sexo' ? (b.sexos?.join('') || 'X') : (b[k] ?? (k === 'paso' ? 5 : ''));
+   }
+   fila.querySelector('[data-remove]').onclick = () => fila.remove();
+   lista.appendChild(fila);
+ }
+ (iniciales.length ? iniciales : [{}]).forEach(agregar);
+ document.getElementById('agregar-bloque').onclick = () => agregar();
+ document.getElementById('form-bloques').addEventListener('submit', e => {
+   const bloques = [...lista.querySelectorAll('fieldset')].map(f => {
+     const b = Object.fromEntries([...f.querySelectorAll('[data-k]')].map(x => [x.dataset.k,x.value]));
+     b.sexos = b.sexo === 'FM' ? ['F','M'] : [b.sexo]; delete b.sexo; return b;
+   });
+   if (!bloques.length) { e.preventDefault(); alert('Agregá al menos un bloque.'); return; }
+   document.getElementById('bloques-json').value = JSON.stringify(bloques);
+ });
+})();
+</script>
+{% if preview %}
+<h3>Vista previa de categorías</h3>
+<p>Revisá los nombres antes de confirmar. Para cambiar edades o intervalos, editá los bloques y generá otra vista previa.</p>
+<form method="post">{{ token('confirmar_bloques') }}
+<input type="hidden" name="bloques" value="{{ bloques_json }}">
+{% for d in destinos_preview %}<input type="hidden" name="distancias" value="{{ d }}">{% endfor %}
+<div class="scroll"><table><thead><tr><th>Nombre</th><th>Sexo</th><th>Edad mínima</th><th>Edad máxima</th></tr></thead><tbody>
+{% for c in preview %}<tr><td><input name="nombre_categoria" required maxlength="50" value="{{ c.nombre }}"></td>
+<td>{{ c.sexo }}</td><td>{{ c.edad_min }}</td><td>{{ c.edad_max }}</td></tr>{% endfor %}
+</tbody></table></div><button>Confirmar categorías</button>
+</form>
+{% endif %}
+</section>
+<section><h2>Copiar categorías</h2><form method="post">{{ token('copiar') }}
+<label>Distancia de origen<select name="origen" required><option value="">Seleccionar</option>
+{% for f in fuentes %}<option value="{{ f.id }}">{{ f.evento }} · {{ f.nombre }}</option>{% endfor %}</select></label>
+{{ destinos() }}<button>Copiar a destinos</button></form></section>
+<section><h2>Categorías por distancia</h2>
+{% for d in distancias %}<article><h3>{{ d.nombre }}</h3>
+{% for c in d.categorias %}<details><summary>{{ c.nombre }} · {{ c.sexo }} · {{ c.edad_min if c.edad_min is not none else 'Sin mínimo' }} a {{ c.edad_max if c.edad_max is not none else 'sin máximo' }}</summary>
+<form method="post">{{ token('editar') }}<input type="hidden" name="categoria_id" value="{{ c.id }}">
+<div class="grid"><label>Nombre<input name="nombre" maxlength="50" value="{{ c.nombre or '' }}" required></label>
+<label>Sexo{{ sexo(c.sexo or 'X') }}</label>
+<label>Edad mínima<input name="minimo" type="number" min="0" max="150" value="{{ c.edad_min if c.edad_min is not none else '' }}"></label>
+<label>Edad máxima<input name="maximo" type="number" min="0" max="150" value="{{ c.edad_max if c.edad_max is not none else '' }}"></label></div>
+<button>Guardar edición</button></form>
+<form method="post" onsubmit="return confirm('¿Eliminar esta categoría?')">{{ token('eliminar') }}<input type="hidden" name="categoria_id" value="{{ c.id }}"><button class="danger">Eliminar</button></form>
+</details>{% else %}<p>Sin categorías configuradas.</p>{% endfor %}
+</article>{% endfor %}</section>
+</main>

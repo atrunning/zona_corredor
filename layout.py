@@ -11,6 +11,9 @@ def layout(contenido, menu=True, evento_id=None, eventos=None):
             <a href="/organizador">📋 Eventos</a><br>
             <a href="/evento/{evento_id}/panel">Panel</a><br><br>
             <a href="/evento/{evento_id}/inscriptos">Inscriptos</a><br><br>
+            <a href="/evento/{evento_id}/dorsales/masiva">🏷️ Asignación masiva de dorsales</a><br><br>
+            <a href="/evento/{evento_id}/categorias">🏅 Categorías</a><br><br>
+            <a href="/evento/{evento_id}/categorias/masiva">Asignación masiva de categorías</a><br><br>
             <a href="/evento/{evento_id}/reporte_remeras">Remeras</a><br><br>
             """
 
